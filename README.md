@@ -62,18 +62,19 @@ refer to the same capture.
 |---|---|
 | `Super+H` | Toggle dictation to the active Kotodama T3 chat |
 | `Super+Shift+H` | Toggle dictation to a new T3 chat |
-| `Super+Shift+S` | Select a screenshot, OCR it, send to active chat |
-| `Super+Alt+Shift+S` | Select a screenshot, OCR it, send to a new chat |
-| `Super+Ctrl+Alt+R` | Start/end a recording + screenshot session |
-| `Super+Ctrl+Alt+I` | Add a screenshot to the current session/chat |
-| `Super+Ctrl+Alt+Shift+I` | Split the current transcript and continue recording |
-| `Super+Ctrl+Alt+O` | Browse saved sessions |
-| `Super+Alt+Shift+T` | Open the Kotodama T3 project |
-| `Super+Ctrl+Alt+Shift+T` | Mark the next capture for a new T3 chat, then open T3 |
+| `Super+Alt+H` | Select a screenshot, OCR it, send to active chat |
+| `Super+Ctrl+Alt+H` | Select a screenshot, OCR it, send to a new chat |
+| `Super+R` | Start/end a recording + screenshot session |
+| `Super+Shift+R` | Add a screenshot to the current session/chat |
+| `Super+Alt+Shift+R` | Split the current transcript and continue recording |
+| `Super+Alt+O` | Browse saved sessions |
+| `Super+Shift+K` | Open the Kotodama T3 project |
+| `Super+Ctrl+Shift+K` | Mark the next capture for a new T3 chat, then open T3 |
+| `Print Screen` | Normal Omarchy screenshot to clipboard and Pictures |
 
-`Super+H` replaces the previous personal voxtype toggle; `Super+Shift+S`
-replaces the previous Omarchy screenshot binding with screenshot-to-agent
-capture. The original bindings remain available through their direct commands.
+`Super+H` replaces the previous personal voxtype toggle. The custom
+`Super+Shift+S` screenshot binding and Omarchy's `Super+Ctrl+Alt+C` screenshot
+binding are freed; `Print Screen` remains the only normal screenshot shortcut.
 
 Kotodama pins a thread after the first capture and reuses it as the active chat.
 Use `t3_bridge.py set-active <thread-id>` to pin a specific thread, or

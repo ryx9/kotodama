@@ -80,6 +80,7 @@ if [[ -f "$LUA_BINDINGS" ]]; then
         /-- Auralis: voice, OCR, and explicit T3 routing/ { skip=1; next }
         skip && /^o\.(rebind|bind)\(/ { next }
         skip { skip=0 }
+        /^o\.bind\("SUPER \+ SHIFT \+ S", nil, "omarchy-capture-screenshot"\)$/ { next }
         { print }
     ' "$LUA_BINDINGS" >"$tmp"
     cat "$tmp" >"$LUA_BINDINGS"
@@ -92,16 +93,18 @@ local kotodamaPy = [[$DIR/.venv/bin/python]]
 local function kotodama(script, args)
   return kotodamaPy .. " " .. kotodamaDir .. "/" .. script .. " " .. (args or "")
 end
+-- Keep Print as the only ordinary screenshot shortcut.
+hl.unbind("SUPER + CTRL + ALT + C")
 o.rebind("SUPER + H", "Kotodama dictation to active T3 chat", kotodama("dictate.py", "toggle --route active"))
 o.bind("SUPER + SHIFT + H", "Kotodama dictation to new T3 chat", kotodama("dictate.py", "toggle --route new"))
-o.rebind("SUPER + SHIFT + S", "Kotodama screenshot to active T3 chat", kotodama("agent_capture.py", "active"))
-o.bind("SUPER + ALT + SHIFT + S", "Kotodama screenshot to new T3 chat", kotodama("agent_capture.py", "new"))
-o.bind("SUPER + CTRL + ALT + R", "Kotodama session record and screenshot", kotodama("session.py", "toggle"))
-o.bind("SUPER + CTRL + ALT + I", "Kotodama session screenshot", kotodama("session.py", "screenshot"))
-o.bind("SUPER + CTRL + ALT + SHIFT + I", "Kotodama split transcript segment", kotodama("session.py", "split"))
-o.bind("SUPER + CTRL + ALT + O", "Kotodama browse sessions", kotodama("session_browser.py"))
-o.bind("SUPER + ALT + SHIFT + T", "Open Kotodama T3 project", kotodama("t3_bridge.py", "open active"))
-o.bind("SUPER + CTRL + ALT + SHIFT + T", "Route next capture to a new T3 chat", kotodama("t3_bridge.py", "open new"))
+o.bind("SUPER + ALT + H", "Kotodama screenshot to active T3 chat", kotodama("agent_capture.py", "active"))
+o.bind("SUPER + CTRL + ALT + H", "Kotodama screenshot to new T3 chat", kotodama("agent_capture.py", "new"))
+o.bind("SUPER + R", "Kotodama session record and screenshot", kotodama("session.py", "toggle"))
+o.bind("SUPER + SHIFT + R", "Kotodama session screenshot", kotodama("session.py", "screenshot"))
+o.bind("SUPER + ALT + SHIFT + R", "Kotodama split transcript segment", kotodama("session.py", "split"))
+o.bind("SUPER + ALT + O", "Kotodama browse sessions", kotodama("session_browser.py"))
+o.bind("SUPER + SHIFT + K", "Open Kotodama T3 project", kotodama("t3_bridge.py", "open active"))
+o.bind("SUPER + CTRL + SHIFT + K", "Route next capture to a new T3 chat", kotodama("t3_bridge.py", "open new"))
 $LUA_END
 EOF
     echo "Installed Kotodama bindings in $LUA_BINDINGS"
@@ -109,16 +112,17 @@ elif [[ -f "$HYPRLAND_CONF" ]]; then
     remove_block "$HYPRLAND_CONF" "$CONF_BEGIN" "$CONF_END"
     cat >"$KOTODAMA_CONF" <<EOF
 $CONF_BEGIN
+unbind = SUPER CTRL ALT, C
 bind = SUPER, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route active
 bind = SUPER SHIFT, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route new
-bind = SUPER SHIFT, S, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" active
-bind = SUPER ALT SHIFT, S, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" new
-bind = SUPER CTRL ALT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" toggle
-bind = SUPER CTRL ALT, I, exec, "$DIR/.venv/bin/python" "$DIR/session.py" screenshot
-bind = SUPER CTRL ALT SHIFT, I, exec, "$DIR/.venv/bin/python" "$DIR/session.py" split
-bind = SUPER CTRL ALT, O, exec, "$DIR/.venv/bin/python" "$DIR/session_browser.py"
-bind = SUPER ALT SHIFT, T, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open active
-bind = SUPER CTRL ALT SHIFT, T, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open new
+bind = SUPER ALT, H, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" active
+bind = SUPER CTRL ALT, H, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" new
+bind = SUPER, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" toggle
+bind = SUPER SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" screenshot
+bind = SUPER ALT SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" split
+bind = SUPER ALT, O, exec, "$DIR/.venv/bin/python" "$DIR/session_browser.py"
+bind = SUPER SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open active
+bind = SUPER CTRL SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open new
 $CONF_END
 EOF
     if ! grep -Fq -- "$KOTODAMA_CONF" "$HYPRLAND_CONF"; then
