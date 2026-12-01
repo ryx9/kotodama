@@ -1,243 +1,159 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
-
-PY="$DIR/.venv/bin/python"
-HYPR_DIR="$HOME/.config/hypr"
-CUSTOM_LUA="$HYPR_DIR/custom.lua"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+HYPR_DIR="$CONFIG_HOME/hypr"
+LUA_BINDINGS="$HYPR_DIR/bindings.lua"
 HYPRLAND_CONF="$HYPR_DIR/hyprland.conf"
 KOTODAMA_CONF="$HYPR_DIR/kotodama.conf"
+CONFIG_DIR="$CONFIG_HOME/kotodama"
+
+command -v uv >/dev/null 2>&1 || {
+    echo "uv is required. Install it with your package manager, then rerun this script." >&2
+    exit 1
+}
+
+echo "==> Setting up Kotodama's Python environment..."
+uv sync
+
+mkdir -p "$CONFIG_DIR" "$DIR/.state"
+if [[ ! -f "$CONFIG_DIR/.env" ]]; then
+    cat >"$CONFIG_DIR/.env" <<'EOF'
+# Groq is used when configured and online. Without it, Kotodama uses voxtype locally.
+GROQ_API_KEY=
+# KOTODAMA_TRANSCRIPTION_MODE=auto
+# KOTODAMA_T3_PROJECT=
+# KOTODAMA_T3_PROVIDER=
+# KOTODAMA_T3_MODEL=
+EOF
+    chmod 600 "$CONFIG_DIR/.env"
+fi
+
+for cmd in t3 voxtype pw-record omarchy tesseract wl-copy wl-paste; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "Missing command: $cmd (install it with: omarchy pkg add <package>)" >&2
+    fi
+done
+
+if command -v t3 >/dev/null 2>&1; then
+    if ! project_output="$(t3 project add "$DIR" --title "Kotodama" 2>&1)"; then
+        if [[ "$project_output" == *ProjectAlreadyExistsError* ]]; then
+            echo "Kotodama is already registered as a T3 project."
+        else
+            printf '%s\n' "$project_output" >&2
+            exit 1
+        fi
+    else
+        printf '%s\n' "$project_output"
+    fi
+fi
 
 LUA_BEGIN="-- BEGIN KOTODAMA KEYBINDINGS"
 LUA_END="-- END KOTODAMA KEYBINDINGS"
 CONF_BEGIN="# BEGIN KOTODAMA KEYBINDINGS"
 CONF_END="# END KOTODAMA KEYBINDINGS"
+CLIP_BEGIN="-- BEGIN KOTODAMA CLIPHIST WATCHER"
+CLIP_END="-- END KOTODAMA CLIPHIST WATCHER"
 
-# One source of truth for the binds, rendered into whichever config format the
-# running Hyprland actually reads. Fields are :: separated:
-#   <modifiers and key> :: <shell command, already quoted> :: <description>
-kotodama_binds() {
-    cat <<EOF
-SUPER, D::"$PY" "$DIR/dictate.py" toggle::Dictation: record / transcribe to clipboard
-SUPER, A::"$DIR/screenshot.sh"::Screenshot: annotate and copy
-SUPER SHIFT, V::"$DIR/clip-picker.sh"::Browse recent screenshots (clipboard history)
-SUPER, R::"$PY" "$DIR/session.py" toggle::Session: start / end (record + screenshot)
-SUPER, I::"$PY" "$DIR/session.py" screenshot::Session: add screenshot
-SUPER SHIFT, I::"$PY" "$DIR/session.py" split::Session: split transcript segment
-SUPER, O::"$PY" "$DIR/session_browser.py"::Session: browse and copy
+remove_block() {
+    local file="$1" begin="$2" end="$3" tmp
+    [[ -f "$file" ]] || return 0
+    tmp="$(mktemp)"
+    awk -v begin="$begin" -v end="$end" '
+        $0 == begin { skip=1; next }
+        $0 == end { skip=0; next }
+        !skip { print }
+    ' "$file" >"$tmp"
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+if [[ -f "$LUA_BINDINGS" ]]; then
+    mkdir -p "$HYPR_DIR"
+    remove_block "$LUA_BINDINGS" "$LUA_BEGIN" "$LUA_END"
+    # Remove the bindings written by the earlier Auralis setup, leaving other
+    # user customizations untouched.
+    tmp="$(mktemp)"
+    awk '
+        /-- Auralis: voice, OCR, and explicit T3 routing/ { skip=1; next }
+        skip && /^o\.(rebind|bind)\(/ { next }
+        skip { skip=0 }
+        { print }
+    ' "$LUA_BINDINGS" >"$tmp"
+    cat "$tmp" >"$LUA_BINDINGS"
+    rm -f "$tmp"
+    cat >>"$LUA_BINDINGS" <<EOF
+
+$LUA_BEGIN
+local kotodamaDir = [[$DIR]]
+local kotodamaPy = [[$DIR/.venv/bin/python]]
+local function kotodama(script, args)
+  return kotodamaPy .. " " .. kotodamaDir .. "/" .. script .. " " .. (args or "")
+end
+o.rebind("SUPER + H", "Kotodama dictation to active T3 chat", kotodama("dictate.py", "toggle --route active"))
+o.bind("SUPER + SHIFT + H", "Kotodama dictation to new T3 chat", kotodama("dictate.py", "toggle --route new"))
+o.rebind("SUPER + SHIFT + S", "Kotodama screenshot to active T3 chat", kotodama("agent_capture.py", "active"))
+o.bind("SUPER + ALT + SHIFT + S", "Kotodama screenshot to new T3 chat", kotodama("agent_capture.py", "new"))
+o.bind("SUPER + CTRL + ALT + R", "Kotodama session record and screenshot", kotodama("session.py", "toggle"))
+o.bind("SUPER + CTRL + ALT + I", "Kotodama session screenshot", kotodama("session.py", "screenshot"))
+o.bind("SUPER + CTRL + ALT + SHIFT + I", "Kotodama split transcript segment", kotodama("session.py", "split"))
+o.bind("SUPER + CTRL + ALT + O", "Kotodama browse sessions", kotodama("session_browser.py"))
+o.bind("SUPER + ALT + SHIFT + T", "Open Kotodama T3 project", kotodama("t3_bridge.py", "open active"))
+o.bind("SUPER + CTRL + ALT + SHIFT + T", "Route next capture to a new T3 chat", kotodama("t3_bridge.py", "open new"))
+$LUA_END
 EOF
-}
-
-render_hyprlang() {
-    echo "# Auto-generated by install.sh — remove with uninstall.sh, do not edit by hand."
-    echo "# Paths are double-quoted so a project directory containing spaces still works."
-    echo ""
-    local line key rest cmd desc
-    while IFS='' read -r line; do
-        [ -n "$line" ] || continue
-        key="${line%%::*}"; rest="${line#*::}"
-        cmd="${rest%%::*}"; desc="${rest#*::}"
-        printf 'bind = %s, exec, %s # %s\n' "$key" "$cmd" "$desc"
-    done < <(kotodama_binds)
-}
-
-render_lua() {
-    echo "-- Auto-generated by install.sh — remove with uninstall.sh, do not edit by hand."
-    echo "-- Commands use [[ ]] long strings so a project directory containing spaces still works."
-    echo ""
-    local line key rest cmd desc luakey
-    while IFS='' read -r line; do
-        [ -n "$line" ] || continue
-        key="${line%%::*}"; rest="${line#*::}"
-        cmd="${rest%%::*}"; desc="${rest#*::}"
-        luakey="$(printf '%s' "$key" | tr -d ',' | tr -s ' ' | sed 's/ / + /g')"
-        printf 'hl.bind("%s", hl.dsp.exec_cmd([[%s]]), { description = "%s" })\n' \
-            "$luakey" "$cmd" "$desc"
-    done < <(kotodama_binds)
-}
-
-# Which config format is this Hyprland actually reading? Getting this wrong is silent:
-# binds land in a file nothing loads and the installer still reports success.
-detect_flavor() {
-    local out
-    if command -v hyprctl &>/dev/null; then
-        out="$(hyprctl eval "return 1" 2>&1 || true)"
-        case "$out" in
-            *"lua config manager"*) echo hyprlang; return ;;
-        esac
-        if [ "$(printf '%s' "$out" | tr -d '[:space:]')" = "1" ]; then
-            echo lua; return
-        fi
+    echo "Installed Kotodama bindings in $LUA_BINDINGS"
+elif [[ -f "$HYPRLAND_CONF" ]]; then
+    remove_block "$HYPRLAND_CONF" "$CONF_BEGIN" "$CONF_END"
+    cat >"$KOTODAMA_CONF" <<EOF
+$CONF_BEGIN
+bind = SUPER, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route active
+bind = SUPER SHIFT, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route new
+bind = SUPER SHIFT, S, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" active
+bind = SUPER ALT SHIFT, S, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" new
+bind = SUPER CTRL ALT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" toggle
+bind = SUPER CTRL ALT, I, exec, "$DIR/.venv/bin/python" "$DIR/session.py" screenshot
+bind = SUPER CTRL ALT SHIFT, I, exec, "$DIR/.venv/bin/python" "$DIR/session.py" split
+bind = SUPER CTRL ALT, O, exec, "$DIR/.venv/bin/python" "$DIR/session_browser.py"
+bind = SUPER ALT SHIFT, T, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open active
+bind = SUPER CTRL ALT SHIFT, T, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open new
+$CONF_END
+EOF
+    if ! grep -Fq -- "$KOTODAMA_CONF" "$HYPRLAND_CONF"; then
+        printf '\nsource = %s\n' "$KOTODAMA_CONF" >>"$HYPRLAND_CONF"
     fi
-    # Compositor not running, or an answer we don't recognise — go by what's on disk.
-    if [ -f "$HYPR_DIR/hyprland.lua" ]; then echo lua
-    elif [ -f "$HYPRLAND_CONF" ]; then echo hyprlang
-    else echo unknown
+    echo "Installed Kotodama bindings in $KOTODAMA_CONF"
+else
+    echo "Hyprland config not found; installed the app but left keybindings unchanged." >&2
+fi
+
+AUTOSTART="$HYPR_DIR/autostart.lua"
+if [[ -f "$AUTOSTART" ]] && command -v cliphist >/dev/null 2>&1; then
+    remove_block "$AUTOSTART" "$CLIP_BEGIN" "$CLIP_END"
+    if ! grep -Fq -- 'wl-paste --watch cliphist store' "$AUTOSTART"; then
+        cat >>"$AUTOSTART" <<EOF
+
+$CLIP_BEGIN
+o.launch_on_start("wl-paste --watch cliphist store")
+$CLIP_END
+EOF
     fi
-}
-
-strip_block() { # <file> <begin marker> <end marker>
-    [ -f "$1" ] || return 0
-    # -e and -- are load-bearing: the Lua markers start with "--", which grep and
-    # sed would otherwise parse as an option and bail out.
-    grep -qF -e "$2" -- "$1" || return 0
-    sed -i "\|$2|,\|$3|d" "$1"
-}
-
-# Modifier bitmask as reported by `hyprctl binds`: SHIFT=1, CTRL=4, ALT=8, SUPER=64.
-modmask_for() {
-    local mask=0
-    case "$1" in *SUPER*) mask=$((mask + 64)) ;; esac
-    case "$1" in *SHIFT*) mask=$((mask + 1)) ;; esac
-    echo "$mask"
-}
-
-# A bind that silently loses to an existing one looks exactly like a bind that
-# never installed, so say which keys are now claimed twice.
-check_conflicts() {
-    command -v hyprctl &>/dev/null || return 0
-    local live pairs line key desc mask k n found=0
-    live="$(hyprctl binds 2>/dev/null)" || return 0
-    [ -n "$live" ] || return 0
-    pairs="$(awk '/modmask:/ { m = $2 } /^[[:space:]]*key:/ { print m, $2 }' <<<"$live")"
-
-    while IFS='' read -r line; do
-        [ -n "$line" ] || continue
-        key="${line%%::*}"; desc="${line##*::}"
-        mask="$(modmask_for "$key")"
-        k="${key##*, }"
-        n="$(grep -c "^$mask $k\$" <<<"$pairs" || true)"
-        if [ "${n:-0}" -gt 1 ]; then
-            if [ "$found" -eq 0 ]; then
-                echo ""
-                echo "NOTE: these keys are now bound more than once — something already in your"
-                echo "      Hyprland config claims them too, and both binds will fire:"
-                found=1
-            fi
-            printf '        %-16s kotodama: %s\n' "$key" "$desc"
-        fi
-    done < <(kotodama_binds)
-
-    [ "$found" -eq 1 ] && echo "      Rebind whichever you care less about."
-    return 0
-}
-
-command -v pacman >/dev/null || {
-    echo "This installer assumes an Arch-based system (pacman not found). Aborting."
-    exit 1
-}
-
-echo "==> Checking system packages..."
-PACKAGES=(grim slurp satty imv wl-clipboard cliphist rofi pipewire libnotify)
-TO_INSTALL=()
-for pkg in "${PACKAGES[@]}"; do
-    pacman -Qi "$pkg" &>/dev/null || TO_INSTALL+=("$pkg")
-done
-
-mkdir -p .state
-touch .state/installed-packages.txt
-
-if [ "${#TO_INSTALL[@]}" -gt 0 ]; then
-    echo "Installing: ${TO_INSTALL[*]}"
-    sudo pacman -S --needed --noconfirm "${TO_INSTALL[@]}"
-    { cat .state/installed-packages.txt; printf '%s\n' "${TO_INSTALL[@]}"; } \
-        | sed '/^$/d' | sort -u > .state/installed-packages.txt.tmp
-    mv .state/installed-packages.txt.tmp .state/installed-packages.txt
-else
-    echo "All required packages already installed."
 fi
 
-echo "==> Checking for uv..."
-if ! command -v uv &>/dev/null; then
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
+if [[ -L "$HOME/.local/bin/auralis" ]]; then
+    rm -f "$HOME/.local/bin/auralis"
 fi
 
-echo "==> Setting up Python environment (uv sync)..."
-uv sync
-
-echo "==> Setting up .env..."
-NEEDS_KEY=1
-if [ -f .env ]; then
-    echo ".env already exists, leaving it alone."
-    grep -q "^GROQ_API_KEY=gsk_" .env 2>/dev/null && NEEDS_KEY=0
-else
-    cp .env.example .env
-    echo "Created .env from .env.example."
+if command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload
+    errors="$(hyprctl configerrors)"
+    if [[ -n "$errors" && "$errors" != "ok" ]]; then
+        printf '%s\n' "$errors" >&2
+        exit 1
+    fi
 fi
 
-echo "==> Wiring up Hyprland keybindings..."
-FLAVOR="$(detect_flavor)"
-WARN_NEW_LUA=0
-
-case "$FLAVOR" in
-lua)
-    mkdir -p "$HYPR_DIR"
-    # Drop a block left by an install under the other config format, so switching
-    # formats doesn't leave dead binds behind in a file nothing reads.
-    strip_block "$HYPRLAND_CONF" "$CONF_BEGIN" "$CONF_END"
-    rm -f "$KOTODAMA_CONF"
-    [ -f "$CUSTOM_LUA" ] || { touch "$CUSTOM_LUA"; WARN_NEW_LUA=1; }
-    # Rewrite rather than skip, so re-running after moving the project fixes the paths.
-    strip_block "$CUSTOM_LUA" "$LUA_BEGIN" "$LUA_END"
-    { echo ""; echo "$LUA_BEGIN"; render_lua; echo "$LUA_END"; } >> "$CUSTOM_LUA"
-    echo "Hyprland is using the Lua config manager."
-    echo "Wrote binds to $CUSTOM_LUA"
-    ;;
-hyprlang)
-    mkdir -p "$HYPR_DIR"
-    strip_block "$CUSTOM_LUA" "$LUA_BEGIN" "$LUA_END"
-    { echo "$CONF_BEGIN"; render_hyprlang; echo "$CONF_END"; } > "$KOTODAMA_CONF"
-    strip_block "$HYPRLAND_CONF" "$CONF_BEGIN" "$CONF_END"
-    { echo ""; echo "$CONF_BEGIN"; echo "source = $KOTODAMA_CONF"; echo "$CONF_END"; } \
-        >> "$HYPRLAND_CONF"
-    echo "Hyprland is using the classic hyprlang config."
-    echo "Wrote binds to $KOTODAMA_CONF, sourced from $HYPRLAND_CONF"
-    ;;
-*)
-    echo "Couldn't tell whether your Hyprland uses the Lua config manager or the"
-    echo "classic hyprlang config, so I left your config alone. Add the binds by hand:"
-    echo ""
-    echo "  hyprlang (~/.config/hypr/hyprland.conf):"
-    render_hyprlang | sed 's/^/    /'
-    echo ""
-    echo "  Lua (~/.config/hypr/custom.lua):"
-    render_lua | sed 's/^/    /'
-    ;;
-esac
-
-if [ "$WARN_NEW_LUA" -eq 1 ]; then
-    echo ""
-    echo "NOTE: $CUSTOM_LUA didn't exist, so I created it. Make sure your main"
-    echo "hyprland.lua actually loads it (e.g. a line like require(\"custom\") —"
-    echo "this is how ML4W dotfiles do it). Otherwise these binds won't take effect."
-fi
-
-if command -v hyprctl &>/dev/null; then
-    hyprctl reload config-only &>/dev/null && echo "Reloaded Hyprland config." || true
-fi
-
-if [ "$FLAVOR" != "unknown" ]; then
-    check_conflicts
-fi
-
-echo ""
-echo "==> Install complete."
-echo ""
-echo "Keybindings: Super+D dictate | Super+A screenshot | Super+Shift+V browse"
-echo "clipboard screenshots | Super+R session start/end | Super+I add screenshot |"
-echo "Super+Shift+I split transcript | Super+O browse sessions"
-echo ""
-
-if [ "$NEEDS_KEY" -eq 1 ]; then
-    echo "############################################################"
-    echo "#  IMPORTANT: nothing above will work yet.                  #"
-    echo "#                                                           #"
-    echo "#  You still need a free Groq API key:                     #"
-    echo "#    1. https://console.groq.com -> sign up (no card)       #"
-    echo "#    2. API Keys (left sidebar) -> Create API Key           #"
-    echo "#    3. Edit: $DIR/.env"
-    echo "#       Set:  GROQ_API_KEY=gsk_...                          #"
-    echo "############################################################"
-fi
+echo "Kotodama is set up at $DIR."
+echo "Groq credentials belong in $CONFIG_DIR/.env; no T3 global defaults were changed."

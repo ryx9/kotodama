@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-worker job queue for everything that talks to Groq.
+"""Single-worker job queue for transcription and delivery work.
 
 Without this, each finalized segment spawned its own detached process, so
 pressing Super+Shift+I three times in a minute fired three concurrent
@@ -72,11 +72,16 @@ def _handle(job):
     if kind == "session":
         import session
 
-        session.finalize(job["session_id"], job["index"], job["wav_path"])
+        session.finalize(
+            job["session_id"],
+            job["index"],
+            job["wav_path"],
+            route=job.get("route", "active"),
+        )
     elif kind == "dictate":
         import dictate
 
-        dictate.process_recording(job["wav_path"])
+        dictate.process_recording(job["wav_path"], route=job.get("route", "active"))
     else:
         lib.log(f"queue: unknown job kind {kind!r} — dropping")
 
@@ -107,8 +112,9 @@ def run_worker():
                 continue
 
             lib.log(f"queue: running {job.get('kind')} {job.get('label', '')} ({path.name})")
-            # Wait out the token window *before* the call, not after failing it.
-            lib.pace_for_rate_limit()
+            # Keep Groq's token window serialised without delaying local fallback.
+            if lib.TRANSCRIPTION_MODE != "local" and lib.groq_is_reachable():
+                lib.pace_for_rate_limit()
             try:
                 _handle(job)
             except Exception as exc:

@@ -6,20 +6,28 @@ from pathlib import Path
 
 import jobs
 import lib
+import t3_bridge
 
-PID_FILE = lib.STATE_DIR / "recording.pid"
-WAV_FILE = lib.STATE_DIR / "recording.wav"
+PID_FILE = lib.STATE_DIR / "dictation.pid"
+WAV_FILE = lib.STATE_DIR / "dictation.wav"
+ROUTE_FILE = lib.STATE_DIR / "dictation.route"
+SESSION_FILE = lib.STATE_DIR / "current_session"
 FAILED_DIR = lib.STATE_DIR / "failed-dictations"
 PENDING_DIR = lib.STATE_DIR / "pending-audio"
 
 
-def start_recording():
+def start_recording(route="active"):
     lib.STATE_DIR.mkdir(exist_ok=True)
     if PID_FILE.exists():
         print("Already recording.", file=sys.stderr)
         return
+    if SESSION_FILE.exists():
+        lib.notify("Session recording active", "Use the session split key to start a new segment.")
+        return
+    route = t3_bridge.consume_route(route)
     pid = lib.start_pw_record(WAV_FILE)
     PID_FILE.write_text(str(pid))
+    ROUTE_FILE.write_text(route)
     lib.notify("Dictation", "Recording... press again to stop")
 
 
@@ -28,8 +36,10 @@ def stop_recording_and_process():
         print("Not recording.", file=sys.stderr)
         return
     pid = int(PID_FILE.read_text())
+    route = ROUTE_FILE.read_text().strip() if ROUTE_FILE.exists() else "active"
     lib.stop_pw_record(pid)
     PID_FILE.unlink(missing_ok=True)
+    ROUTE_FILE.unlink(missing_ok=True)
 
     if not WAV_FILE.exists() or WAV_FILE.stat().st_size < 1000:
         lib.log("dictate: no audio captured (missing or under 1000 bytes)")
@@ -45,7 +55,7 @@ def stop_recording_and_process():
 
     # Queued, not spawned: dictation shares the one worker with session
     # segments, so the two can never hit Groq at the same moment.
-    jobs.submit("dictate", label=snapshot.name, wav_path=str(snapshot))
+    jobs.submit("dictate", label=snapshot.name, wav_path=str(snapshot), route=route)
 
 
 def keep_failed_audio(wav_path):
@@ -57,7 +67,7 @@ def keep_failed_audio(wav_path):
     return dest
 
 
-def process_recording(wav_path=None):
+def process_recording(wav_path=None, route="active"):
     wav_path = Path(wav_path) if wav_path else WAV_FILE
     if not wav_path.exists():
         return
@@ -81,6 +91,7 @@ def process_recording(wav_path=None):
         return
 
     lib.copy_to_clipboard(cleaned)
+    t3_bridge.send(cleaned, route=route, title="Voice dictation")
     lib.log(f"dictate: transcribed {len(cleaned)} chars to clipboard")
     if wav_path.parent in (FAILED_DIR, PENDING_DIR) or not lib.KEEP_AUDIO:
         wav_path.unlink(missing_ok=True)
@@ -102,27 +113,29 @@ def retry_failed():
         print("gone (recovered)" if not wav.exists() else "still failing")
 
 
-def toggle():
+def toggle(route="active"):
     if PID_FILE.exists():
         stop_recording_and_process()
     else:
-        start_recording()
+        start_recording(route)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "command", choices=["start", "stop", "toggle", "process", "retry"]
-    )
+    parser.add_argument("command", choices=["start", "stop", "toggle", "process", "retry"])
+    parser.add_argument("--route", choices=["active", "new"], default="active")
     args = parser.parse_args()
 
-    {
-        "start": start_recording,
-        "stop": stop_recording_and_process,
-        "toggle": toggle,
-        "process": process_recording,
-        "retry": retry_failed,
-    }[args.command]()
+    if args.command == "start":
+        start_recording(args.route)
+    elif args.command == "stop":
+        stop_recording_and_process()
+    elif args.command == "toggle":
+        toggle(args.route)
+    elif args.command == "process":
+        process_recording()
+    else:
+        retry_failed()
 
 
 if __name__ == "__main__":

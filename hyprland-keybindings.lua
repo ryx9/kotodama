@@ -1,28 +1,18 @@
--- Kotodama dictation + screenshot tools keybindings — Lua config manager version.
---
--- Only for Hyprland running the Lua config manager (`hyprctl eval "return 1"`
--- prints 1). If it instead says "eval is only supported with the lua config
--- manager", use hyprland-keybindings.conf.
---
--- Copy this block into your own ~/.config/hypr/custom.lua (or wherever your
--- Hyprland Lua config loads user binds from). Assumes this project lives at
--- ~/dev/personal/kotodama — adjust kotodamaDir below if you put it elsewhere.
+-- Kotodama bindings for Omarchy's Hyprland Lua config.
+-- Prefer running ./install.sh; it writes this managed block to bindings.lua.
+local dir = os.getenv("HOME") .. "/dev/personal/kotodama"
+local py = dir .. "/.venv/bin/python"
+local function command(script, args)
+  return py .. " " .. dir .. "/" .. script .. " " .. (args or "")
+end
 
-local mainMod = "SUPER"
-local kotodamaDir = os.getenv("HOME") .. "/dev/personal/kotodama"
-local kotodamaPy = kotodamaDir .. "/.venv/bin/python"
-
--- Commands go through the shell, so quote every path: without this a project
--- directory containing a space silently breaks every bind below.
-local function q(s) return '"' .. s .. '"' end
-local function script(name) return q(kotodamaDir .. "/" .. name) end
-local function py(name) return q(kotodamaPy) .. " " .. script(name) end
-
-hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(py("dictate.py") .. " toggle"), { description = "Dictation: record / transcribe to clipboard" })
-hl.bind(mainMod .. " + A", hl.dsp.exec_cmd(script("screenshot.sh")), { description = "Screenshot: annotate and copy" })
-hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(script("clip-picker.sh")), { description = "Browse recent screenshots (clipboard history)" })
-
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(py("session.py") .. " toggle"), { description = "Session: start / end (record + screenshot)" })
-hl.bind(mainMod .. " + I", hl.dsp.exec_cmd(py("session.py") .. " screenshot"), { description = "Session: add screenshot" })
-hl.bind(mainMod .. " + SHIFT + I", hl.dsp.exec_cmd(py("session.py") .. " split"), { description = "Session: split transcript segment" })
-hl.bind(mainMod .. " + O", hl.dsp.exec_cmd(py("session_browser.py")), { description = "Session: browse and copy" })
+o.rebind("SUPER + H", "Kotodama dictation to active T3 chat", command("dictate.py", "toggle --route active"))
+o.bind("SUPER + SHIFT + H", "Kotodama dictation to new T3 chat", command("dictate.py", "toggle --route new"))
+o.rebind("SUPER + SHIFT + S", "Kotodama screenshot to active T3 chat", command("agent_capture.py", "active"))
+o.bind("SUPER + ALT + SHIFT + S", "Kotodama screenshot to new T3 chat", command("agent_capture.py", "new"))
+o.bind("SUPER + CTRL + ALT + R", "Kotodama session record and screenshot", command("session.py", "toggle"))
+o.bind("SUPER + CTRL + ALT + I", "Kotodama session screenshot", command("session.py", "screenshot"))
+o.bind("SUPER + CTRL + ALT + SHIFT + I", "Kotodama split transcript segment", command("session.py", "split"))
+o.bind("SUPER + CTRL + ALT + O", "Kotodama browse sessions", command("session_browser.py"))
+o.bind("SUPER + ALT + SHIFT + T", "Open Kotodama T3 project", command("t3_bridge.py", "open active"))
+o.bind("SUPER + CTRL + ALT + SHIFT + T", "Route next capture to a new T3 chat", command("t3_bridge.py", "open new"))

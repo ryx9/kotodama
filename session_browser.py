@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import shutil
 import subprocess
 
 import lib
@@ -12,11 +13,33 @@ QUIT = "<- quit"
 def rofi_pick(options, prompt):
     if not options:
         return None
-    proc = subprocess.run(
-        ["rofi", "-dmenu", "-p", prompt],
-        input="\n".join(options).encode(),
-        capture_output=True,
-    )
+    if shutil.which("rofi"):
+        proc = subprocess.run(
+            ["rofi", "-dmenu", "-p", prompt],
+            input="\n".join(options).encode(),
+            capture_output=True,
+        )
+    elif shutil.which("zenity"):
+        proc = subprocess.run(
+            [
+                "zenity",
+                "--list",
+                "--title",
+                prompt,
+                "--column",
+                "Kotodama",
+                "--width",
+                "900",
+                "--height",
+                "600",
+            ],
+            input="\n".join(options).encode(),
+            capture_output=True,
+        )
+    else:
+        raise RuntimeError("Session browser requires rofi or zenity.")
+    if proc.returncode:
+        return None
     choice = proc.stdout.decode().strip()
     return choice or None
 

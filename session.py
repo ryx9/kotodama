@@ -6,11 +6,14 @@ from pathlib import Path
 
 import jobs
 import lib
+import t3_bridge
 
 SESSIONS_DIR = lib.PROJECT_DIR / "sessions"
 CURRENT_SESSION_FILE = lib.STATE_DIR / "current_session"
-PID_FILE = lib.STATE_DIR / "recording.pid"
-WAV_FILE = lib.STATE_DIR / "recording.wav"
+SESSION_ROUTE_FILE = lib.STATE_DIR / "current_session_route"
+PID_FILE = lib.STATE_DIR / "session-recording.pid"
+WAV_FILE = lib.STATE_DIR / "session-recording.wav"
+DICTATION_PID_FILE = lib.STATE_DIR / "dictation.pid"
 SCREENSHOT_SCRIPT = lib.PROJECT_DIR / "screenshot.sh"
 
 
@@ -32,8 +35,10 @@ def next_index(dir_path, suffix):
     return int(existing[-1].stem) + 1
 
 
-def take_screenshot(target_path):
+def take_screenshot(target_path, *, route="active", context="Session screenshot"):
     subprocess.run([str(SCREENSHOT_SCRIPT), str(target_path)], check=False)
+    if Path(target_path).is_file():
+        t3_bridge.send_capture(target_path, route=route, context=context)
 
 
 def start_recording_segment():
@@ -59,8 +64,8 @@ def stop_recording_segment():
     return WAV_FILE
 
 
-def queue_finalize(session_id, index, wav_snapshot_path):
-    """Hand the slow API work to the single queue worker.
+def queue_finalize(session_id, index, wav_snapshot_path, route="active"):
+    """Hand transcription and T3 delivery to the single queue worker.
 
     Queued rather than spawned directly: three quick Super+Shift+I presses used
     to mean three concurrent transcribe+cleanup pairs racing each other into the
@@ -72,10 +77,11 @@ def queue_finalize(session_id, index, wav_snapshot_path):
         session_id=session_id,
         index=str(index),
         wav_path=str(wav_snapshot_path),
+        route=route,
     )
 
 
-def finalize_current_segment(session_id, sdir):
+def finalize_current_segment(session_id, sdir, route="active"):
     """Stop recording and move the audio somewhere durable before touching the API."""
     wav = stop_recording_segment()
     if wav is None:
@@ -88,27 +94,39 @@ def finalize_current_segment(session_id, sdir):
     snapshot = audio_dir / f"{idx:03d}.wav"
     wav.rename(snapshot)
     lib.log(f"segment {session_id}/{idx}: audio saved to {snapshot.relative_to(lib.PROJECT_DIR)}")
-    queue_finalize(session_id, idx, snapshot)
+    queue_finalize(session_id, idx, snapshot, route=route)
     return idx
 
 
-def toggle_session():
+def toggle_session(route="active"):
     sid = current_session_id()
     if sid is None:
+        if DICTATION_PID_FILE.exists():
+            lib.notify("Dictation recording active", "Finish dictation before starting a session.")
+            return
         new_id = datetime.now().strftime("%Y%m%d-%H%M%S")
         sdir = session_dir(new_id)
         (sdir / "screenshots").mkdir(parents=True, exist_ok=True)
         (sdir / "transcripts").mkdir(parents=True, exist_ok=True)
         (sdir / "audio").mkdir(parents=True, exist_ok=True)
         CURRENT_SESSION_FILE.write_text(new_id)
+        route = t3_bridge.consume_route(route)
+        SESSION_ROUTE_FILE.write_text(route)
         start_recording_segment()
         lib.log(f"session {new_id}: started")
-        take_screenshot(sdir / "screenshots" / "001.png")
+        take_screenshot(
+            sdir / "screenshots" / "001.png",
+            route=route,
+            context=f"First screenshot from Kotodama session {new_id}",
+        )
+        SESSION_ROUTE_FILE.write_text("active")
         lib.notify("Session started", f"{new_id} - recording + screenshot 1")
     else:
         sdir = session_dir(sid)
-        idx = finalize_current_segment(sid, sdir)
+        route = SESSION_ROUTE_FILE.read_text().strip() if SESSION_ROUTE_FILE.exists() else "active"
+        idx = finalize_current_segment(sid, sdir, route=route)
         CURRENT_SESSION_FILE.unlink(missing_ok=True)
+        SESSION_ROUTE_FILE.unlink(missing_ok=True)
         lib.log(f"session {sid}: ended")
         if idx is None:
             lib.notify("Session ended", f"{sid} - no final segment (silence/empty)")
@@ -124,7 +142,12 @@ def add_screenshot():
     sdir = session_dir(sid)
     (sdir / "screenshots").mkdir(parents=True, exist_ok=True)
     idx = next_index(sdir / "screenshots", ".png")
-    take_screenshot(sdir / "screenshots" / f"{idx:03d}.png")
+    route = t3_bridge.consume_route()
+    take_screenshot(
+        sdir / "screenshots" / f"{idx:03d}.png",
+        route=route,
+        context=f"Additional screenshot from Kotodama session {sid}",
+    )
     lib.notify("Screenshot added", f"{sid} - screenshot {idx}")
 
 
@@ -134,7 +157,8 @@ def split_transcript():
         lib.notify("No active session", "Press Super+R first to start one.")
         return
     sdir = session_dir(sid)
-    idx = finalize_current_segment(sid, sdir)
+    route = SESSION_ROUTE_FILE.read_text().strip() if SESSION_ROUTE_FILE.exists() else "active"
+    idx = finalize_current_segment(sid, sdir, route=route)
     if idx is None:
         lib.notify("Segment empty", "No speech in that segment, starting next...")
     else:
@@ -142,7 +166,7 @@ def split_transcript():
     start_recording_segment()
 
 
-def finalize(session_id, index, wav_path):
+def finalize(session_id, index, wav_path, route="active"):
     wav_path = Path(wav_path)
     sdir = session_dir(session_id)
     label = f"{session_id}/{int(index):03d}"
@@ -179,6 +203,14 @@ def finalize(session_id, index, wav_path):
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(cleaned)
     lib.log(f"finalize {label}: saved {out_file.name} ({len(cleaned)} chars)")
+    screenshots = sorted((sdir / "screenshots").glob("*.png"))
+    screenshot_list = "\n".join(f"- `{p.relative_to(lib.PROJECT_DIR)}`" for p in screenshots)
+    t3_bridge.send(
+        f"Transcript from Kotodama session `{session_id}`, segment {int(index):03d}:\n\n"
+        f"{cleaned}\n\nAssociated screenshots:\n{screenshot_list or '- none'}",
+        route=route,
+        title=f"Session {session_id} transcript {int(index):03d}",
+    )
 
     if not lib.KEEP_AUDIO:
         wav_path.unlink(missing_ok=True)
@@ -275,13 +307,15 @@ def show_failures(session_id=None, limit=20):
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("toggle")
+    p_toggle = sub.add_parser("toggle")
+    p_toggle.add_argument("--route", choices=["active", "new"], default="active")
     sub.add_parser("screenshot")
     sub.add_parser("split")
     p_finalize = sub.add_parser("finalize")
     p_finalize.add_argument("session_id")
     p_finalize.add_argument("index")
     p_finalize.add_argument("wav_path")
+    p_finalize.add_argument("--route", choices=["active", "new"], default="active")
     p_pending = sub.add_parser("pending", help="list recordings with no transcript")
     p_pending.add_argument("session_id", nargs="?")
     p_retry = sub.add_parser("retry", help="re-transcribe recordings with no transcript")
@@ -293,13 +327,13 @@ def main():
     args = parser.parse_args()
 
     if args.command == "toggle":
-        toggle_session()
+        toggle_session(args.route)
     elif args.command == "screenshot":
         add_screenshot()
     elif args.command == "split":
         split_transcript()
     elif args.command == "finalize":
-        finalize(args.session_id, args.index, args.wav_path)
+        finalize(args.session_id, args.index, args.wav_path, route=args.route)
     elif args.command == "pending":
         list_pending(args.session_id)
     elif args.command == "retry":

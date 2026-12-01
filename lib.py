@@ -3,6 +3,8 @@ import json
 import os
 import re
 import signal
+import shutil
+import socket
 import subprocess
 import time
 import traceback
@@ -19,10 +21,12 @@ FAILURE_LOG = STATE_DIR / "failures.jsonl"
 RATE_STATE_FILE = STATE_DIR / "ratelimit.json"
 COOLDOWN_FILE = STATE_DIR / "cooldown_until"
 
+load_dotenv(Path.home() / ".config" / "kotodama" / ".env")
 load_dotenv(PROJECT_DIR / ".env")
 
 STT_MODEL = os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo")
 CLEANUP_MODEL = os.environ.get("GROQ_CLEANUP_MODEL", "openai/gpt-oss-120b")
+TRANSCRIPTION_MODE = os.environ.get("KOTODAMA_TRANSCRIPTION_MODE", "auto").lower()
 
 # Keep the source audio after a successful transcript, so a bad cleanup or a
 # transcript you disagree with can always be re-run. ~2 MB per minute.
@@ -552,6 +556,93 @@ def _client():
     return Groq(timeout=API_TIMEOUT, max_retries=1)
 
 
+def groq_is_reachable(timeout=1.5):
+    if not os.environ.get("GROQ_API_KEY"):
+        return False
+    try:
+        with socket.create_connection(("api.groq.com", 443), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def transcribe_local(wav_path):
+    """Transcribe through voxtype's configured local engine, reading its clipboard output."""
+    if not shutil.which("voxtype"):
+        raise RuntimeError("Local transcription requires voxtype; install it or restore Groq connectivity.")
+    if not shutil.which("wl-copy") or not shutil.which("wl-paste"):
+        raise RuntimeError("Local voxtype transcription needs wl-copy and wl-paste.")
+
+    types = subprocess.run(
+        ["wl-paste", "--list-types"],
+        capture_output=True,
+        check=False,
+        timeout=5,
+    ).stdout.decode(errors="replace").splitlines()
+    mime = next(
+        (
+            item
+            for preferred in (
+                "text/plain;charset=utf-8",
+                "text/plain",
+                "text/uri-list",
+                "image/png",
+                "image/jpeg",
+            )
+            for item in types
+            if item == preferred
+        ),
+        None,
+    )
+    saved_clipboard = (
+        subprocess.run(
+            ["wl-paste", "--type", mime, "--no-newline"],
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout
+        if mime
+        else None
+    )
+    transcript = None
+    try:
+        subprocess.run(["wl-copy", "--clear"], check=True, timeout=5)
+        result = subprocess.run(
+            ["voxtype", "--clipboard", "transcribe", str(wav_path)],
+            check=False,
+            timeout=600,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        if result.returncode:
+            detail = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"voxtype transcription failed: {detail or result.returncode}")
+        after = subprocess.run(
+            ["wl-paste", "--no-newline"],
+            capture_output=True,
+            check=False,
+            timeout=5,
+        ).stdout
+        transcript = after.decode(errors="replace").strip() or None
+    finally:
+        restore = ["wl-copy", "--type", mime] if mime else ["wl-copy", "--clear"]
+        subprocess.run(restore, input=saved_clipboard, check=True, timeout=5)
+    return transcript
+
+
+def is_network_error(exc):
+    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror)):
+        return True
+    return type(exc).__name__ in {
+        "APIConnectionError",
+        "APITimeoutError",
+        "ConnectError",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+    }
+
+
 def transcribe(wav_path):
     """Raw speech-to-text. Raises on API failure."""
     with open(wav_path, "rb") as f:
@@ -592,9 +683,26 @@ def transcribe_and_clean(wav_path, context=None):
     if is_silent(wav_path):
         return None
 
-    raw = with_retries(
-        lambda: transcribe(wav_path), f"stt {name}", phase="stt", context=context
-    )
+    if TRANSCRIPTION_MODE not in {"auto", "groq", "local"}:
+        raise ValueError("KOTODAMA_TRANSCRIPTION_MODE must be auto, groq, or local")
+    if TRANSCRIPTION_MODE == "local" or (
+        TRANSCRIPTION_MODE == "auto" and not groq_is_reachable()
+    ):
+        log(f"{name}: using local voxtype transcription")
+        notify("Local transcription", "Groq is offline or unconfigured; using voxtype.")
+        return transcribe_local(wav_path)
+
+    try:
+        raw = with_retries(
+            lambda: transcribe(wav_path), f"stt {name}", phase="stt", context=context
+        )
+    except Exception as exc:
+        if TRANSCRIPTION_MODE == "auto" and is_network_error(exc):
+            log(f"{name}: Groq connection failed; falling back to voxtype", exc)
+            notify("Groq unavailable", "Falling back to local voxtype.")
+            return transcribe_local(wav_path)
+        raise
+
     if not raw:
         log(f"{name}: speech-to-text returned no text")
         return None
