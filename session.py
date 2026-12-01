@@ -43,6 +43,12 @@ def take_screenshot(target_path, *, route="active", context="Session screenshot"
 
 def start_recording_segment():
     lib.STATE_DIR.mkdir(exist_ok=True)
+    if WAV_FILE.exists():
+        recovered_dir = lib.STATE_DIR / "orphaned-session-audio"
+        recovered_dir.mkdir(parents=True, exist_ok=True)
+        recovered = recovered_dir / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.wav"
+        WAV_FILE.rename(recovered)
+        lib.log(f"session: preserved orphaned recording at {recovered.relative_to(lib.PROJECT_DIR)}")
     pid = lib.start_pw_record(WAV_FILE)
     PID_FILE.write_text(str(pid))
 
@@ -58,9 +64,7 @@ def stop_recording_segment():
         return None
     size = WAV_FILE.stat().st_size
     if size < 1000:
-        lib.log(f"stop_recording_segment: discarding {size}-byte WAV (nothing captured)")
-        WAV_FILE.unlink(missing_ok=True)
-        return None
+        lib.log(f"stop_recording_segment: keeping short {size}-byte WAV for inspection")
     return WAV_FILE
 
 

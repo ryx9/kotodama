@@ -46,6 +46,7 @@ global agent provider or model. Put your Groq key in
 ```dotenv
 GROQ_API_KEY=gsk_...
 KOTODAMA_TRANSCRIPTION_MODE=auto
+KOTODAMA_KEEP_AUDIO=1
 ```
 
 Kotodama also reads a project `.env` for backwards compatibility, but keep
@@ -62,24 +63,33 @@ refer to the same capture.
 |---|---|
 | `Super+H` | Toggle dictation to the active Kotodama T3 chat |
 | `Super+Shift+H` | Toggle dictation to a new T3 chat |
-| `Super+Alt+H` | Select a screenshot, OCR it, send to active chat |
-| `Super+Ctrl+Alt+H` | Select a screenshot, OCR it, send to a new chat |
+| `Shift+Print Screen` | Select a screenshot, OCR it, send to active chat |
+| `Ctrl+Shift+Print Screen` | Select a screenshot, OCR it, send to a new chat |
 | `Super+R` | Start/end a recording + screenshot session |
 | `Super+Shift+R` | Add a screenshot to the current session/chat |
 | `Super+Alt+Shift+R` | Split the current transcript and continue recording |
 | `Super+Alt+O` | Browse saved sessions |
-| `Super+Shift+K` | Open the Kotodama T3 project |
+| `Super+Shift+K` | Choose the active Kotodama T3 chat |
 | `Super+Ctrl+Shift+K` | Mark the next capture for a new T3 chat, then open T3 |
 | `Print Screen` | Normal Omarchy screenshot to clipboard and Pictures |
 
-`Super+H` replaces the previous personal voxtype toggle. The custom
-`Super+Shift+S` screenshot binding and Omarchy's `Super+Ctrl+Alt+C` screenshot
-binding are freed; `Print Screen` remains the only normal screenshot shortcut.
+`Print Screen` stays a plain Omarchy screenshot; `Shift+Print` and
+`Ctrl+Shift+Print` send it to the active or a new T3 chat. Existing
+`Super+Print` color picker and `Super+Ctrl+Print` OCR shortcuts are preserved.
 
-Kotodama pins a thread after the first capture and reuses it as the active chat.
-Use `t3_bridge.py set-active <thread-id>` to pin a specific thread, or
-`clear-active` to return to the newest thread in this project. A failed T3
-delivery is saved in `.state/t3-outbox/`; retry saved messages with
+The T3 CLI does not expose which thread is selected in its UI. Kotodama
+therefore uses an explicit active-thread pin instead of guessing the newest
+project thread. Use `Super+Shift+K` to select the intended Kotodama chat; if no
+thread is pinned, an active capture starts a new chat rather than silently
+targeting a different one. `t3_bridge.py set-active <thread-id>` can pin a
+specific thread directly.
+
+Dictation audio is kept in `.state/dictation-archive/` after successful
+processing; failed or interrupted recordings stay in
+`.state/failed-dictations/` or `.state/pending-audio/`. With transcription mode
+`auto`, any Groq transcription failure falls back to Voxtype using the same
+saved WAV file. If T3 delivery fails, the transcript is saved in
+`.state/t3-outbox/`; retry saved messages with
 `uv run python t3_bridge.py retry-outbox`.
 
 ## Existing Kotodama workflows

@@ -14,6 +14,7 @@ ROUTE_FILE = lib.STATE_DIR / "dictation.route"
 SESSION_FILE = lib.STATE_DIR / "current_session"
 FAILED_DIR = lib.STATE_DIR / "failed-dictations"
 PENDING_DIR = lib.STATE_DIR / "pending-audio"
+ARCHIVE_DIR = lib.STATE_DIR / "dictation-archive"
 
 
 def start_recording(route="active"):
@@ -24,6 +25,9 @@ def start_recording(route="active"):
     if SESSION_FILE.exists():
         lib.notify("Session recording active", "Use the session split key to start a new segment.")
         return
+    if WAV_FILE.exists():
+        kept = keep_failed_audio(WAV_FILE)
+        lib.notify("Previous audio recovered", f"Saved as {kept.name}; retry it with './dictate.py retry'.")
     route = t3_bridge.consume_route(route)
     pid = lib.start_pw_record(WAV_FILE)
     PID_FILE.write_text(str(pid))
@@ -41,9 +45,14 @@ def stop_recording_and_process():
     PID_FILE.unlink(missing_ok=True)
     ROUTE_FILE.unlink(missing_ok=True)
 
-    if not WAV_FILE.exists() or WAV_FILE.stat().st_size < 1000:
-        lib.log("dictate: no audio captured (missing or under 1000 bytes)")
-        lib.notify("Dictation", "No audio captured.")
+    if not WAV_FILE.exists():
+        lib.log("dictate: recording file was not created")
+        lib.notify("Dictation", "No audio file was created.")
+        return
+    if WAV_FILE.stat().st_size < 1000:
+        kept = keep_failed_audio(WAV_FILE)
+        lib.log(f"dictate: very short recording kept at {kept.relative_to(lib.PROJECT_DIR)}")
+        lib.notify("Dictation", f"Very short audio kept as {kept.name}.")
         return
 
     # Move the audio somewhere unique before queueing: the job may not run for
@@ -61,9 +70,24 @@ def stop_recording_and_process():
 def keep_failed_audio(wav_path):
     """Move audio we could not transcribe somewhere it will not be overwritten."""
     FAILED_DIR.mkdir(parents=True, exist_ok=True)
-    dest = FAILED_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.wav"
+    dest = FAILED_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.wav"
     wav_path.rename(dest)
     lib.log(f"dictate: audio kept at {dest.relative_to(lib.PROJECT_DIR)}")
+    return dest
+
+
+def archive_audio(wav_path):
+    """Keep successfully processed audio out of the retry queue."""
+    wav_path = Path(wav_path)
+    if not wav_path.exists():
+        return None
+    if not lib.KEEP_AUDIO:
+        wav_path.unlink()
+        return None
+    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    dest = ARCHIVE_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{wav_path.name}"
+    wav_path.rename(dest)
+    lib.log(f"dictate: audio archived at {dest.relative_to(lib.PROJECT_DIR)}")
     return dest
 
 
@@ -86,15 +110,18 @@ def process_recording(wav_path=None, route="active"):
 
     if cleaned is None:
         lib.log("dictate: no speech detected")
-        lib.notify("Dictation", "No speech detected.")
-        wav_path.unlink(missing_ok=True)
+        archived = archive_audio(wav_path)
+        if archived:
+            lib.notify("Dictation", f"No speech detected; audio kept as {archived.name}.")
+        else:
+            lib.notify("Dictation", "No speech detected.")
         return
 
+    archived = archive_audio(wav_path)
     lib.copy_to_clipboard(cleaned)
     t3_bridge.send(cleaned, route=route, title="Voice dictation")
-    lib.log(f"dictate: transcribed {len(cleaned)} chars to clipboard")
-    if wav_path.parent in (FAILED_DIR, PENDING_DIR) or not lib.KEEP_AUDIO:
-        wav_path.unlink(missing_ok=True)
+    audio_note = f"; audio kept as {archived.name}" if archived else ""
+    lib.log(f"dictate: transcribed {len(cleaned)} chars to clipboard{audio_note}")
     preview = cleaned if len(cleaned) < 120 else cleaned[:117] + "..."
     lib.notify("Copied to clipboard", preview)
     print(cleaned)

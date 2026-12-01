@@ -63,26 +63,45 @@ def active_thread():
         pinned = ""
     if _thread_exists(pinned):
         return pinned
+    if pinned:
+        ACTIVE_THREAD.unlink(missing_ok=True)
+    return None
 
+
+def select_active_thread():
     result = _run(
         ["t3", "thread", "list", "--project", str(PROJECT), "--json"],
         timeout=15,
     )
-    threads = json.loads(result.stdout)
-    for thread in threads if isinstance(threads, list) else threads.get("threads", []):
-        if thread.get("status") in {
-            "preparing",
-            "queued",
-            "starting",
-            "running",
-            "waiting",
-            "idle",
-            "completed",
-        }:
-            thread_id = thread.get("threadId")
-            if thread_id:
-                return thread_id
-    return None
+    payload = json.loads(result.stdout)
+    threads = payload if isinstance(payload, list) else payload.get("threads", [])
+    entries = []
+    for thread in threads:
+        thread_id = thread.get("threadId")
+        if not thread_id:
+            continue
+        title = " ".join((thread.get("title") or "Untitled T3 chat").split())
+        status = thread.get("status") or "unknown"
+        label = f"{title[:64]} — {status} — {thread_id[:8]}"
+        entries.append((label, thread_id, title))
+
+    if not entries:
+        lib.notify("T3 chats", "No chats exist in the Kotodama project yet.")
+        return None
+
+    from session_browser import rofi_pick
+
+    choice = rofi_pick([label for label, _, _ in entries], "Kotodama T3 chat")
+    selected = next((entry for entry in entries if entry[0] == choice), None)
+    if selected is None:
+        return None
+
+    _, thread_id, title = selected
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    ACTIVE_THREAD.write_text(thread_id)
+    NEXT_ROUTE.unlink(missing_ok=True)
+    lib.notify("Kotodama active chat", title)
+    return thread_id
 
 
 def _start_thread(message, title):
@@ -200,6 +219,7 @@ def main():
     p_capture.add_argument("--context", default="Screenshot for analysis")
     p_open = sub.add_parser("open")
     p_open.add_argument("route", choices=["active", "new"], default="active", nargs="?")
+    sub.add_parser("select-active")
     p_set = sub.add_parser("set-active")
     p_set.add_argument("thread_id")
     sub.add_parser("clear-active")
@@ -212,6 +232,9 @@ def main():
         send_capture(args.path, route=args.route, context=args.context)
     elif args.command == "open":
         open_t3(args.route)
+    elif args.command == "select-active":
+        if select_active_thread():
+            open_t3("active")
     elif args.command == "set-active":
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         ACTIVE_THREAD.write_text(args.thread_id)

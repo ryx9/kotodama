@@ -23,6 +23,7 @@ if [[ ! -f "$CONFIG_DIR/.env" ]]; then
     cat >"$CONFIG_DIR/.env" <<'EOF'
 # Groq is used when configured and online. Without it, Kotodama uses voxtype locally.
 GROQ_API_KEY=
+KOTODAMA_KEEP_AUDIO=1
 # KOTODAMA_TRANSCRIPTION_MODE=auto
 # KOTODAMA_T3_PROJECT=
 # KOTODAMA_T3_PROVIDER=
@@ -97,13 +98,13 @@ end
 hl.unbind("SUPER + CTRL + ALT + C")
 o.rebind("SUPER + H", "Kotodama dictation to active T3 chat", kotodama("dictate.py", "toggle --route active"))
 o.bind("SUPER + SHIFT + H", "Kotodama dictation to new T3 chat", kotodama("dictate.py", "toggle --route new"))
-o.bind("SUPER + ALT + H", "Kotodama screenshot to active T3 chat", kotodama("agent_capture.py", "active"))
-o.bind("SUPER + CTRL + ALT + H", "Kotodama screenshot to new T3 chat", kotodama("agent_capture.py", "new"))
+o.bind("SHIFT + PRINT", "Kotodama screenshot to active T3 chat", kotodama("agent_capture.py", "active"))
+o.bind("CTRL + SHIFT + PRINT", "Kotodama screenshot to new T3 chat", kotodama("agent_capture.py", "new"))
 o.bind("SUPER + R", "Kotodama session record and screenshot", kotodama("session.py", "toggle"))
 o.bind("SUPER + SHIFT + R", "Kotodama session screenshot", kotodama("session.py", "screenshot"))
 o.bind("SUPER + ALT + SHIFT + R", "Kotodama split transcript segment", kotodama("session.py", "split"))
 o.bind("SUPER + ALT + O", "Kotodama browse sessions", kotodama("session_browser.py"))
-o.bind("SUPER + SHIFT + K", "Open Kotodama T3 project", kotodama("t3_bridge.py", "open active"))
+o.bind("SUPER + SHIFT + K", "Select active Kotodama T3 chat", kotodama("t3_bridge.py", "select-active"))
 o.bind("SUPER + CTRL + SHIFT + K", "Route next capture to a new T3 chat", kotodama("t3_bridge.py", "open new"))
 $LUA_END
 EOF
@@ -115,13 +116,13 @@ $CONF_BEGIN
 unbind = SUPER CTRL ALT, C
 bind = SUPER, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route active
 bind = SUPER SHIFT, H, exec, "$DIR/.venv/bin/python" "$DIR/dictate.py" toggle --route new
-bind = SUPER ALT, H, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" active
-bind = SUPER CTRL ALT, H, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" new
+bind = SHIFT, PRINT, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" active
+bind = CTRL SHIFT, PRINT, exec, "$DIR/.venv/bin/python" "$DIR/agent_capture.py" new
 bind = SUPER, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" toggle
 bind = SUPER SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" screenshot
 bind = SUPER ALT SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" split
 bind = SUPER ALT, O, exec, "$DIR/.venv/bin/python" "$DIR/session_browser.py"
-bind = SUPER SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open active
+bind = SUPER SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" select-active
 bind = SUPER CTRL SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open new
 $CONF_END
 EOF

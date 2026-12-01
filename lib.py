@@ -526,7 +526,8 @@ def is_silent(wav_path, threshold=None):
 def start_pw_record(wav_path):
     wav_path = Path(wav_path)
     wav_path.parent.mkdir(parents=True, exist_ok=True)
-    wav_path.unlink(missing_ok=True)
+    if wav_path.exists():
+        raise FileExistsError(f"Refusing to overwrite an existing recording: {wav_path}")
     proc = subprocess.Popen(
         ["pw-record", "--channels=1", "--rate=16000", str(wav_path)],
         stdout=subprocess.DEVNULL,
@@ -567,80 +568,20 @@ def groq_is_reachable(timeout=1.5):
 
 
 def transcribe_local(wav_path):
-    """Transcribe through voxtype's configured local engine, reading its clipboard output."""
+    """Transcribe the saved WAV through Voxtype's configured local engine."""
     if not shutil.which("voxtype"):
         raise RuntimeError("Local transcription requires voxtype; install it or restore Groq connectivity.")
-    if not shutil.which("wl-copy") or not shutil.which("wl-paste"):
-        raise RuntimeError("Local voxtype transcription needs wl-copy and wl-paste.")
-
-    types = subprocess.run(
-        ["wl-paste", "--list-types"],
-        capture_output=True,
+    result = subprocess.run(
+        ["voxtype", "transcribe", str(wav_path)],
         check=False,
-        timeout=5,
-    ).stdout.decode(errors="replace").splitlines()
-    mime = next(
-        (
-            item
-            for preferred in (
-                "text/plain;charset=utf-8",
-                "text/plain",
-                "text/uri-list",
-                "image/png",
-                "image/jpeg",
-            )
-            for item in types
-            if item == preferred
-        ),
-        None,
+        timeout=600,
+        capture_output=True,
+        text=True,
     )
-    saved_clipboard = (
-        subprocess.run(
-            ["wl-paste", "--type", mime, "--no-newline"],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        ).stdout
-        if mime
-        else None
-    )
-    transcript = None
-    try:
-        subprocess.run(["wl-copy", "--clear"], check=True, timeout=5)
-        result = subprocess.run(
-            ["voxtype", "--clipboard", "transcribe", str(wav_path)],
-            check=False,
-            timeout=600,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        if result.returncode:
-            detail = result.stderr.decode(errors="replace").strip()
-            raise RuntimeError(f"voxtype transcription failed: {detail or result.returncode}")
-        after = subprocess.run(
-            ["wl-paste", "--no-newline"],
-            capture_output=True,
-            check=False,
-            timeout=5,
-        ).stdout
-        transcript = after.decode(errors="replace").strip() or None
-    finally:
-        restore = ["wl-copy", "--type", mime] if mime else ["wl-copy", "--clear"]
-        subprocess.run(restore, input=saved_clipboard, check=True, timeout=5)
-    return transcript
-
-
-def is_network_error(exc):
-    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror)):
-        return True
-    return type(exc).__name__ in {
-        "APIConnectionError",
-        "APITimeoutError",
-        "ConnectError",
-        "ConnectTimeout",
-        "ReadTimeout",
-        "WriteTimeout",
-    }
+    if result.returncode:
+        detail = result.stderr.strip()
+        raise RuntimeError(f"voxtype transcription failed: {detail or result.returncode}")
+    return result.stdout.strip() or None
 
 
 def transcribe(wav_path):
@@ -697,8 +638,13 @@ def transcribe_and_clean(wav_path, context=None):
             lambda: transcribe(wav_path), f"stt {name}", phase="stt", context=context
         )
     except Exception as exc:
-        if TRANSCRIPTION_MODE == "auto" and is_network_error(exc):
-            log(f"{name}: Groq connection failed; falling back to voxtype", exc)
+        if TRANSCRIPTION_MODE == "auto":
+            title, detail, _ = describe_error(exc)
+            log(
+                f"{name}: Groq transcription failed ({title}: {detail}); "
+                "falling back to voxtype",
+                exc,
+            )
             notify("Groq unavailable", "Falling back to local voxtype.")
             return transcribe_local(wav_path)
         raise
