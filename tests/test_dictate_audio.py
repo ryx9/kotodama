@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,27 @@ import session
 
 
 class DictationAudioTests(unittest.TestCase):
+    def test_failed_dictation_retry_keeps_its_original_t3_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            failed = root / "failed"
+            failed.mkdir()
+            wav = failed / "recording.wav"
+            wav.write_bytes(b"saved audio")
+            wav.with_suffix(".json").write_text(
+                json.dumps({"route": "new", "project": str(root / "target")})
+            )
+            with (
+                patch.object(dictate, "FAILED_DIR", failed),
+                patch.object(dictate, "PENDING_DIR", root / "pending"),
+                patch.object(dictate, "process_recording") as process,
+            ):
+                dictate.retry_failed()
+
+            process.assert_called_once_with(
+                wav, route="new", project=str(root / "target")
+            )
+
     def test_recording_refuses_to_overwrite_existing_audio(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             wav = Path(temp_dir) / "recording.wav"
@@ -26,14 +48,17 @@ class DictationAudioTests(unittest.TestCase):
             wav.write_bytes(b"short audio")
             pid_file = root / "dictation.pid"
             route_file = root / "dictation.route"
+            project_file = root / "dictation.project"
             failed_dir = root / "failed"
             pid_file.write_text("123")
             route_file.write_text("active")
+            project_file.write_text(str(root / "target"))
 
             with (
                 patch.object(dictate, "WAV_FILE", wav),
                 patch.object(dictate, "PID_FILE", pid_file),
                 patch.object(dictate, "ROUTE_FILE", route_file),
+                patch.object(dictate, "PROJECT_FILE", project_file),
                 patch.object(dictate, "FAILED_DIR", failed_dir),
                 patch.object(dictate.lib, "PROJECT_DIR", root),
                 patch.object(dictate.lib, "stop_pw_record"),
@@ -45,6 +70,10 @@ class DictationAudioTests(unittest.TestCase):
             recovered = list(failed_dir.glob("*.wav"))
             self.assertEqual(len(recovered), 1)
             self.assertEqual(recovered[0].read_bytes(), b"short audio")
+            self.assertEqual(
+                json.loads(recovered[0].with_suffix(".json").read_text())["project"],
+                str(root / "target"),
+            )
             self.assertFalse(wav.exists())
 
     def test_short_session_segment_is_kept_for_session_archival(self):
@@ -65,6 +94,33 @@ class DictationAudioTests(unittest.TestCase):
 
             self.assertEqual(result, wav)
             self.assertEqual(wav.read_bytes(), b"short session audio")
+
+    def test_session_retry_keeps_its_original_t3_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            session_dir = root / "session-1"
+            audio_dir = session_dir / "audio"
+            audio_dir.mkdir(parents=True)
+            wav = audio_dir / "001.wav"
+            wav.write_bytes(b"saved audio")
+            wav.with_suffix(".json").write_text(
+                json.dumps({"route": "new", "project": str(root / "target")})
+            )
+            (session_dir / "transcripts").mkdir()
+
+            with (
+                patch.object(session, "SESSIONS_DIR", root),
+                patch.object(session, "finalize") as finalize,
+            ):
+                session.retry_pending("session-1")
+
+            finalize.assert_called_once_with(
+                "session-1",
+                "001",
+                wav,
+                route="new",
+                project=str(root / "target"),
+            )
 
     def test_successful_transcription_archives_audio_before_t3_delivery(self):
         with tempfile.TemporaryDirectory() as temp_dir:

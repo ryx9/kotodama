@@ -77,11 +77,16 @@ def _handle(job):
             job["index"],
             job["wav_path"],
             route=job.get("route", "active"),
+            project=job.get("project"),
         )
     elif kind == "dictate":
         import dictate
 
-        dictate.process_recording(job["wav_path"], route=job.get("route", "active"))
+        dictate.process_recording(
+            job["wav_path"],
+            route=job.get("route", "active"),
+            project=job.get("project"),
+        )
     else:
         lib.log(f"queue: unknown job kind {kind!r} — dropping")
 

@@ -104,7 +104,7 @@ o.bind("SUPER + R", "Kotodama session record and screenshot", kotodama("session.
 o.bind("SUPER + SHIFT + R", "Kotodama session screenshot", kotodama("session.py", "screenshot"))
 o.bind("SUPER + ALT + SHIFT + R", "Kotodama split transcript segment", kotodama("session.py", "split"))
 o.bind("SUPER + ALT + O", "Kotodama browse sessions", kotodama("session_browser.py"))
-o.bind("SUPER + SHIFT + K", "Select active Kotodama T3 chat", kotodama("t3_bridge.py", "select-active"))
+o.rebind("SUPER + SHIFT + K", "Choose T3 project/chat", kotodama("t3_bridge.py", "select-project"))
 o.bind("SUPER + CTRL + SHIFT + K", "Route next capture to a new T3 chat", kotodama("t3_bridge.py", "open new"))
 $LUA_END
 EOF
@@ -122,7 +122,7 @@ bind = SUPER, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" toggle
 bind = SUPER SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" screenshot
 bind = SUPER ALT SHIFT, R, exec, "$DIR/.venv/bin/python" "$DIR/session.py" split
 bind = SUPER ALT, O, exec, "$DIR/.venv/bin/python" "$DIR/session_browser.py"
-bind = SUPER SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" select-active
+bind = SUPER SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" select-project
 bind = SUPER CTRL SHIFT, K, exec, "$DIR/.venv/bin/python" "$DIR/t3_bridge.py" open new
 $CONF_END
 EOF

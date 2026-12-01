@@ -61,28 +61,34 @@ refer to the same capture.
 
 | Key | Action |
 |---|---|
-| `Super+H` | Toggle dictation to the active Kotodama T3 chat |
+| `Super+H` | Toggle dictation to the selected project's chat (external projects start new chats) |
 | `Super+Shift+H` | Toggle dictation to a new T3 chat |
-| `Shift+Print Screen` | Select a screenshot, OCR it, send to active chat |
+| `Shift+Print Screen` | Select a screenshot, OCR it, send to the active Kotodama chat or a new external-project chat |
 | `Ctrl+Shift+Print Screen` | Select a screenshot, OCR it, send to a new chat |
 | `Super+R` | Start/end a recording + screenshot session |
 | `Super+Shift+R` | Add a screenshot to the current session/chat |
 | `Super+Alt+Shift+R` | Split the current transcript and continue recording |
 | `Super+Alt+O` | Browse saved sessions |
-| `Super+Shift+K` | Choose the active Kotodama T3 chat |
-| `Super+Ctrl+Shift+K` | Mark the next capture for a new T3 chat, then open T3 |
+| `Super+Shift+K` | Choose a T3 project; choose a Kotodama chat when targeting Kotodama |
+| `Super+Ctrl+Shift+K` | Open the selected/default project and make the next capture start a new chat |
 | `Print Screen` | Normal Omarchy screenshot to clipboard and Pictures |
 
 `Print Screen` stays a plain Omarchy screenshot; `Shift+Print` and
-`Ctrl+Shift+Print` send it to the active or a new T3 chat. Existing
+`Ctrl+Shift+Print` send it to the active Kotodama chat or create a new chat for
+an external project. `Ctrl+Shift+Print` always creates a new chat. Existing
 `Super+Print` color picker and `Super+Ctrl+Print` OCR shortcuts are preserved.
 
-The T3 CLI does not expose which thread is selected in its UI. Kotodama
-therefore uses an explicit active-thread pin instead of guessing the newest
-project thread. Use `Super+Shift+K` to select the intended Kotodama chat; if no
-thread is pinned, an active capture starts a new chat rather than silently
-targeting a different one. `t3_bridge.py set-active <thread-id>` can pin a
-specific thread directly.
+`Super+Shift+K` lists registered T3 projects. Kotodama defaults to the most
+recently active project in T3's local registry (remembering the last target if
+the registry is unavailable); selecting a project makes it the persistent
+target until `Use latest project` is chosen in the picker or
+`uv run python t3_bridge.py use-latest` is run. For the Kotodama project, the
+picker also lets you pin a specific chat because the T3 CLI cannot identify the
+thread selected in its UI. If no Kotodama chat is pinned, an active capture
+starts a new one instead of guessing. Captures targeting any other project
+always start a new T3 chat and never send into an existing external chat. The
+new thread uses that project's model default when available, falling back to
+Kotodama's private provider/model settings for that thread only.
 
 Dictation audio is kept in `.state/dictation-archive/` after successful
 processing; failed or interrupted recordings stay in
