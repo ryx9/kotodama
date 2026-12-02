@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +40,24 @@ def start_recording(route="active"):
     lib.notify("Dictation", "Recording... press again to stop")
 
 
+def _resolve_delivery(route, project):
+    if route == "new":
+        return {
+            "delivery": "t3",
+            "route": "new",
+            "project": project or str(t3_bridge.KOTODAMA_PROJECT),
+            "thread_id": None,
+        }
+    if t3_bridge.is_t3_focused():
+        return {
+            "delivery": "paste-t3",
+            "route": "active",
+            "project": project,
+            "thread_id": None,
+        }
+    return t3_bridge.prompt_kotodama_chat()
+
+
 def stop_recording_and_process():
     if not PID_FILE.exists():
         print("Not recording.", file=sys.stderr)
@@ -62,13 +81,19 @@ def stop_recording_and_process():
         lib.notify("Dictation", f"Very short audio kept as {kept.name}.")
         return
 
-    # Move the audio somewhere unique before queueing: the job may not run for
-    # a while if segments are ahead of it, and .state/recording.wav is reused by
-    # the very next recording.
+    # Move the audio somewhere unique before prompting or queueing: the job may
+    # not run for a while, and .state/dictation.wav is reused by the next one.
     PENDING_DIR.mkdir(parents=True, exist_ok=True)
     snapshot = PENDING_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.wav"
     WAV_FILE.rename(snapshot)
-    _write_metadata(snapshot, route, project)
+
+    target = _resolve_delivery(route, project)
+    route = target["route"]
+    project = target.get("project")
+    thread_id = target.get("thread_id")
+    delivery = target.get("delivery", "t3")
+
+    _write_metadata(snapshot, route, project, thread_id=thread_id, delivery=delivery)
 
     # Queued, not spawned: dictation shares the one worker with session
     # segments, so the two can never hit Groq at the same moment.
@@ -78,6 +103,8 @@ def stop_recording_and_process():
         wav_path=str(snapshot),
         route=route,
         project=project,
+        thread_id=thread_id,
+        delivery=delivery,
     )
 
 
@@ -112,6 +139,49 @@ def archive_audio(wav_path):
     return dest
 
 
+
+_TITLE_PREFIX = "VN: "
+_TITLE_MAX_LEN = 64
+_LEADING_FILLER_RE = re.compile(
+    r"^(?:(?:hey|hi|okay|ok|so|um|uh|please)[,\s]+)*"
+    r"(?:(?:can you|could you|would you|will you|i want you to|i need you to|help me|please)\s+)+",
+    re.IGNORECASE,
+)
+
+
+def make_dictation_title(text, prefix=_TITLE_PREFIX, max_len=_TITLE_MAX_LEN):
+    """Build a short task-based thread title prefixed with 'VN: '."""
+    collapsed = " ".join((text or "").split())
+    if not collapsed:
+        return f"{prefix}New task"
+
+    # Prefer the first sentence/clause when the dictation has multiple sentences.
+    first_sentence = re.split(r"(?<=[.!?])\s+", collapsed, maxsplit=1)[0].strip()
+    candidate = first_sentence or collapsed
+
+    # Avoid duplicating the prefix if the user already spoke it.
+    candidate = re.sub(r"^vn:\s*", "", candidate, flags=re.IGNORECASE).strip()
+
+    # Trim conversational lead-in if meaningful task words remain.
+    trimmed = _LEADING_FILLER_RE.sub("", candidate).strip()
+    if len(trimmed) >= 6:
+        candidate = trimmed
+
+    # Strip trailing period/comma/colon/semicolon while keeping ? or !
+    candidate = candidate.rstrip(".,;:—- ").strip()
+    if not candidate:
+        return f"{prefix}New task"
+
+    candidate = candidate[0].upper() + candidate[1:]
+
+    budget = max(12, max_len - len(prefix))
+    if len(candidate) > budget:
+        cut = candidate[: budget - 1].rsplit(" ", 1)[0].rstrip(".,;:—- ")
+        candidate = (cut or candidate[: budget - 1]).rstrip() + "…"
+
+    return f"{prefix}{candidate}"
+
+
 def _read_metadata(wav_path):
     try:
         metadata = json.loads(Path(wav_path).with_suffix(".json").read_text())
@@ -120,21 +190,27 @@ def _read_metadata(wav_path):
     return metadata if isinstance(metadata, dict) else {}
 
 
-def _write_metadata(wav_path, route, project):
+def _write_metadata(wav_path, route, project, *, thread_id=None, delivery=None):
     metadata = {"route": route}
     if project:
         metadata["project"] = str(project)
+    if thread_id:
+        metadata["thread_id"] = thread_id
+    if delivery:
+        metadata["delivery"] = delivery
     Path(wav_path).with_suffix(".json").write_text(json.dumps(metadata))
 
 
-def process_recording(wav_path=None, route=None, project=None):
+def process_recording(wav_path=None, route=None, project=None, thread_id=None, delivery=None):
     wav_path = Path(wav_path) if wav_path else WAV_FILE
     if not wav_path.exists():
         return
     metadata = _read_metadata(wav_path)
     route = route or metadata.get("route", "active")
     project = project or metadata.get("project") or t3_bridge.target_project()
-    _write_metadata(wav_path, route, project)
+    thread_id = thread_id if thread_id is not None else metadata.get("thread_id")
+    delivery = delivery or metadata.get("delivery", "t3")
+    _write_metadata(wav_path, route, project, thread_id=thread_id, delivery=delivery)
 
     lib.notify("Dictation", "Transcribing...")
     try:
@@ -158,11 +234,29 @@ def process_recording(wav_path=None, route=None, project=None):
         return
 
     archived = archive_audio(wav_path)
-    lib.copy_to_clipboard(cleaned)
-    t3_bridge.send(cleaned, route=route, title="Voice dictation", project=project)
     audio_note = f"; audio kept as {archived.name}" if archived else ""
-    lib.log(f"dictate: transcribed {len(cleaned)} chars to clipboard{audio_note}")
     preview = cleaned if len(cleaned) < 120 else cleaned[:117] + "..."
+
+    if delivery == "paste-t3":
+        if t3_bridge.paste_into_focused_t3(cleaned):
+            lib.log(f"dictate: pasted {len(cleaned)} chars into focused T3{audio_note}")
+            lib.notify("Pasted into T3", preview)
+        else:
+            lib.log(f"dictate: copied {len(cleaned)} chars to clipboard (T3 unfocused){audio_note}")
+            lib.notify("Copied to clipboard", "Switched away from T3; press Ctrl+V in T3 to paste.")
+        print(cleaned)
+        return
+
+    lib.copy_to_clipboard(cleaned)
+    if delivery != "clipboard":
+        t3_bridge.send(
+            cleaned,
+            route=route,
+            title=make_dictation_title(cleaned),
+            project=project,
+            thread_id=thread_id,
+        )
+    lib.log(f"dictate: transcribed {len(cleaned)} chars to clipboard{audio_note}")
     lib.notify("Copied to clipboard", preview)
     print(cleaned)
 
@@ -177,11 +271,15 @@ def retry_failed():
     for wav in stashed:
         print(f"  {wav.name} ... ", end="", flush=True)
         metadata = _read_metadata(wav)
-        process_recording(
-            wav,
-            route=metadata.get("route"),
-            project=metadata.get("project"),
-        )
+        kwargs = {
+            "route": metadata.get("route"),
+            "project": metadata.get("project"),
+        }
+        if metadata.get("thread_id") is not None:
+            kwargs["thread_id"] = metadata.get("thread_id")
+        if metadata.get("delivery") is not None:
+            kwargs["delivery"] = metadata.get("delivery")
+        process_recording(wav, **kwargs)
         print("gone (recovered)" if not wav.exists() else "still failing")
 
 

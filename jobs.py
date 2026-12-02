@@ -86,6 +86,8 @@ def _handle(job):
             job["wav_path"],
             route=job.get("route", "active"),
             project=job.get("project"),
+            thread_id=job.get("thread_id"),
+            delivery=job.get("delivery"),
         )
     else:
         lib.log(f"queue: unknown job kind {kind!r} — dropping")

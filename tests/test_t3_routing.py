@@ -129,7 +129,7 @@ class T3RoutingTests(unittest.TestCase):
             self.assertEqual(result, selected)
             self.assertEqual(selection_file.read_text(), str(selected))
 
-    def test_new_thread_uses_project_defaults_without_global_agent_flags(self):
+    def test_new_kotodama_thread_defaults_to_antigravity(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir)
             with (
@@ -140,6 +140,7 @@ class T3RoutingTests(unittest.TestCase):
                 patch.object(t3_bridge, "LAST_PROJECT_FILE", state_dir / "latest-project"),
                 patch.object(t3_bridge, "SELECTED_PROJECT_FILE", state_dir / "selected-project"),
                 patch.object(t3_bridge, "list_t3_projects", return_value=[]),
+                patch.object(t3_bridge, "_default_antigravity_model", return_value="gemini-4-neon"),
                 patch.dict(
                     "os.environ",
                     {"KOTODAMA_T3_PROVIDER": "", "KOTODAMA_T3_MODEL": ""},
@@ -157,8 +158,7 @@ class T3RoutingTests(unittest.TestCase):
             self.assertEqual(thread_id, "thread-1")
             self.assertEqual((state_dir / "active-thread").read_text(), "thread-1")
             command = run.call_args.args[0]
-            self.assertNotIn("--provider", command)
-            self.assertNotIn("--model", command)
+            self.assertEqual(command[3:7], ["--provider", "antigravity", "--model", "gemini-4-neon"])
 
     def test_active_thread_does_not_guess_from_latest_project_thread(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -17,10 +17,10 @@ queued dictation and linked screenshot/transcript sessions.
 - Sends dictation and session transcripts to the selected Kotodama chat, or to
   new chats in other projects. Screenshots remain in Kotodama's local
   `screenshots/` directory; external project repositories are not modified.
-- Respects each T3 project's provider/model default. Optional
-  `KOTODAMA_T3_PROVIDER` and `KOTODAMA_T3_MODEL` settings are a per-thread
-  fallback when a project has no default; global T3 agent defaults are never
-  changed.
+- Uses Antigravity (`antigravity` / `gemini-4-neon`) as the default for the
+  Kotodama project (overridable via `KOTODAMA_T3_PROVIDER` /
+  `KOTODAMA_T3_MODEL`), while respecting each external T3 project's own default;
+  global T3 agent defaults are never changed.
 
 Groq requests carry audio/transcripts only when Groq is selected. Screen
 captures are not uploaded to Groq. T3 delivery uses the local `t3` CLI and
@@ -30,8 +30,7 @@ the selected registered T3 project/provider.
 
 Dependencies: `uv`, `t3`, `voxtype`, `pw-record`, `omarchy`, `tesseract`,
 `wl-copy`/`wl-paste`, Hyprland, and a running T3 Code service.
-`satty`, `imv`, and `cliphist` enable annotation and image browsing; the
-session browser uses rofi or the installed Zenity fallback.
+`satty`, `imv`, and `cliphist` enable annotation and image browsing; chat, project, and session pickers open in a floating terminal window (`fzf`).
 
 ```sh
 omarchy pkg add satty imv cliphist
@@ -63,7 +62,7 @@ refer to the same capture.
 
 | Key | Action |
 |---|---|
-| `Super+H` | Toggle dictation to the selected project's chat (external projects start new chats) |
+| `Super+H` | Toggle dictation: pastes into focused T3 composer if T3 is focused on the current workspace, otherwise prompts in a floating terminal for the Kotodama chat (defaults to new after 8s idle) |
 | `Super+Shift+H` | Toggle dictation to a new T3 chat |
 | `Shift+Print Screen` | Select a screenshot, OCR it, send to the active Kotodama chat or a new external-project chat |
 | `Ctrl+Shift+Print Screen` | Select a screenshot, OCR it, send to a new chat |

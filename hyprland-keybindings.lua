@@ -6,7 +6,14 @@ local function command(script, args)
   return py .. " " .. dir .. "/" .. script .. " " .. (args or "")
 end
 
-o.rebind("SUPER + H", "Kotodama dictation to active T3 chat", command("dictate.py", "toggle --route active"))
+o.window("^org\\.omarchy\\.kotodama-picker$", {
+  float = true,
+  center = true,
+  size = { 900, 560 },
+  ["hyprbars:no_bar"] = true,
+})
+
+o.rebind("SUPER + H", "Kotodama dictation (paste if T3 focused, else pick chat)", command("dictate.py", "toggle --route active"))
 o.bind("SUPER + SHIFT + H", "Kotodama dictation to new T3 chat", command("dictate.py", "toggle --route new"))
 hl.unbind("SUPER + CTRL + ALT + C")
 o.bind("SHIFT + PRINT", "Kotodama screenshot to active T3 chat", command("agent_capture.py", "active"))
